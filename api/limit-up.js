@@ -1,4 +1,5 @@
 const https = require('https');
+const { topicPool, coverage } = require('./_topic-pool');
 const { cleanCode, num, reconcileTextRows } = require('./_stock-utils');
 
 function fetchJson(url, headers = {}) {
@@ -65,7 +66,7 @@ async function xgbLimitUp(date) {
     'Origin': 'https://xuangubao.cn',
     'Referer': 'https://xuangubao.cn/',
   });
-  if (data?.code !== 20000) return null;
+  if (data?.code !== 20000 || !Array.isArray(data.data)) return null;
   return (data.data || []).map(it => ({
     code: cleanCode(it.symbol),
     name: it.stock_chi_name,
@@ -85,7 +86,7 @@ async function push2exLimitUp(date) {
     `https://push2ex.eastmoney.com/getTopicZTPool?ut=${UT}&dpt=${DPT}&Pageindex=0&pagesize=100&sort=fbt:asc&date=${targetDate}&_=${Date.now()}`,
     H
   );
-  const pool = data?.data?.pool || [];
+  const pool = topicPool(data, 100);
   return pool.map(normalizePush2exLimitUp).filter(it => it.code);
 }
 
@@ -115,9 +116,9 @@ async function handler(req, res) {
     ]);
     const reconciledXgb = xgb ? reconcileTextRows(xgb, push || []) : null;
     return res.status(200).json({
-      success: true,
+      ...(em?.length && !xgb && !push ? { success: true, status: 'PARTIAL' } : coverage(xgb, push, 100)),
       xuangubao: reconciledXgb ? { count: reconciledXgb.length, data: reconciledXgb.slice(0, max) } : null,
-      push2ex: push ? { count: push.length, data: push.slice(0, max) } : null,
+      push2ex: push ? { count: push.length, confirmedEmpty: push.length === 0, data: push.slice(0, max) } : null,
       eastmoney: em ? { count: em.length, data: em.slice(0, Math.min(max, 50)) } : null,
       updateTime: new Date().toISOString(),
     });

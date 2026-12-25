@@ -1,4 +1,5 @@
 const https = require('https');
+const { topicPool, coverage } = require('./_topic-pool');
 const { reconcileTextRows } = require('./_stock-utils');
 
 function fetchJson(url, headers = {}) {
@@ -28,7 +29,7 @@ function isoTime(sec) {
 
 async function xgbLimitDown() {
   const data = await fetchJson('https://flash-api.xuangubao.cn/api/pool/detail?pool_name=limit_down', XGB_H);
-  if (data?.code !== 20000) return null;
+  if (data?.code !== 20000 || !Array.isArray(data.data)) return null;
   return (data.data || []).map(it => ({
     code: it.symbol,
     name: it.stock_chi_name,
@@ -47,17 +48,17 @@ async function xgbLimitDown() {
 async function push2exLimitDown(date) {
   const targetDate = date || new Date().toISOString().slice(0, 10).replace(/-/g, '');
   const data = await fetchJson(
-    `https://push2ex.eastmoney.com/getTopicDTPool?ut=${UT}&dpt=${DPT}&Pageindex=0&pagesize=200&sort=fbt:asc&date=${targetDate}&_=${Date.now()}`,
+    `https://push2ex.eastmoney.com/getTopicDTPool?ut=${UT}&dpt=${DPT}&Pageindex=0&pagesize=200&sort=fund:asc&date=${targetDate}&_=${Date.now()}`,
     H
   );
-  const pool = data?.data?.pool || [];
+  const pool = topicPool(data, 200);
   return pool.map(it => ({
     code: it.code,
     name: it.n,
     price: (it.p || 0) / 1000,
     changePct: it.zdp || 0,
     turnover: it.hs || 0,
-    limitDownDays: it.lxdt || it.lb || 0,
+    limitDownDays: it.lxdt ?? it.lb ?? null,
     firstLimitDownTime: it.fbt || null,
     lastLimitDownTime: it.lbt || null,
     industry: it.hybk || '',
@@ -79,12 +80,14 @@ module.exports = async (req, res) => {
     const reconciledXgb = xgb ? reconcileTextRows(xgb, push || []) : null;
 
     return res.status(200).json({
-      success: true,
+      ...coverage(xgb, push, 200),
       xuangubao: reconciledXgb ? { count: reconciledXgb.length, data: reconciledXgb.slice(0, 100) } : null,
-      push2ex: push ? { count: push.length, data: push.slice(0, 100) } : null,
+      push2ex: push ? { count: push.length, confirmedEmpty: push.length === 0, data: push.slice(0, 100) } : null,
       updateTime: new Date().toISOString(),
     });
   } catch (e) {
     return res.status(500).json({ success: false, error: e.message });
   }
 };
+
+module.exports.push2exLimitDown = push2exLimitDown;

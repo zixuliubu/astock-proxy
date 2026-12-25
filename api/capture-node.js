@@ -1,3 +1,4 @@
+const { supplementSentiment } = require('./_topic-pool');
 const ASTOCK_BASE_URL = process.env.ASTOCK_BASE_URL || 'https://astock-proxy.vercel.app';
 const REDIS_URL = process.env.UPSTASH_REDIS_REST_URL;
 const REDIS_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN;
@@ -127,6 +128,7 @@ async function collectSnapshot(node, date, captureMeta = {}) {
     fetchJson('/api/news-catalysts'),
   ]);
   const data = Object.fromEntries(names.map((name, index) => [name, results[index]]));
+  supplementSentiment(data);
   const cp = chinaParts();
   const snapshot = {
     node,
@@ -138,9 +140,13 @@ async function collectSnapshot(node, date, captureMeta = {}) {
     scheduledTargetNode: captureMeta.scheduledTargetNode || node,
     captureLagMinutes: captureMeta.captureLagMinutes ?? null,
     nodeResolution: captureMeta.nodeResolution || 'unknown',
+    // Keep storage validation separate from the per-source coverage fields.
+    componentCoverage: Object.fromEntries(names.map(name => [
+      name, data[name]?.status ?? (data[name]?.success === true ? 'OK' : 'DATA_INSUFFICIENT'),
+    ])),
     componentStatus: Object.fromEntries(names.map(name => [
       name,
-      data[name]?.success === false ? data[name]?.status || 'failed' : 'ok',
+      data[name]?.success === true ? 'ok' : data[name]?.status || 'failed',
     ])),
     data,
   };

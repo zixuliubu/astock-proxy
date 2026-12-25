@@ -39,6 +39,7 @@ async function redisCommand(command) {
 }
 
 function num(value) {
+  if (value == null || value === '' || typeof value === 'boolean') return null;
   const number = Number(value);
   return Number.isFinite(number) ? number : null;
 }
@@ -71,6 +72,7 @@ function buildChanges(timeline) {
       boardDistribution: current.boardDistribution || null,
       topSectors: topSectorNames(current),
       componentStatus: snapshot.componentStatus || null,
+      componentCoverage: snapshot.componentCoverage || null,
       delta: previous ? {
         turnoverYi: diffValue(current.turnoverYi, previous.turnoverYi),
         limitUp: diffValue(current.limitUp, previous.limitUp),

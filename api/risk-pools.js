@@ -1,4 +1,7 @@
 const https = require('https');
+const { push2exLimitDown } = require('./limit-down');
+const { push2exBrokenLimit } = require('./broken-limit');
+const { coverage } = require('./_topic-pool');
 
 function fetchJson(url, headers = {}) {
   return new Promise((resolve, reject) => {
@@ -16,13 +19,9 @@ function fetchJson(url, headers = {}) {
   });
 }
 
-const H = { 'User-Agent': 'Mozilla/5.0', 'Referer': 'https://quote.eastmoney.com/' };
 const XGB_H = { 'User-Agent': 'Mozilla/5.0', 'Origin': 'https://xuangubao.cn', 'Referer': 'https://xuangubao.cn/' };
-const UT = '7eea3edcaed734bea9cbfc24409ed989';
-const DPT = 'wz.ztzt';
 
 function isoTime(sec) { return sec ? new Date(sec * 1000).toISOString() : null; }
-function today() { return new Date().toISOString().slice(0, 10).replace(/-/g, ''); }
 
 async function xgbBrokenLimit() {
   const data = await fetchJson('https://flash-api.xuangubao.cn/api/pool/detail?pool_name=limit_up_broken', XGB_H);
@@ -40,25 +39,6 @@ async function xgbBrokenLimit() {
     reason: it.surge_reason?.surge_reason_title || '',
     isNew: it.is_new_stock || false,
     isST: it.stock_chi_name?.includes('ST') || false,
-  }));
-}
-
-async function push2exBrokenLimit(date) {
-  const targetDate = date || today();
-  const data = await fetchJson(`https://push2ex.eastmoney.com/getTopicZBPool?ut=${UT}&dpt=${DPT}&Pageindex=0&pagesize=200&sort=fbt:asc&date=${targetDate}&_=${Date.now()}`, H);
-  const pool = data?.data?.pool || [];
-  return pool.map(it => ({
-    code: it.code,
-    name: it.n,
-    price: (it.p || 0) / 1000,
-    changePct: it.zdp || 0,
-    turnover: it.hs || 0,
-    continuousBoards: it.lb || 0,
-    firstLimitUpTime: it.fbt || null,
-    lastLimitUpTime: it.lbt || null,
-    breakTime: it.zttj?.lastTime || it.ztzt || null,
-    industry: it.hybk || '',
-    reason: it.reason || '',
   }));
 }
 
@@ -80,24 +60,6 @@ async function xgbLimitDown() {
   }));
 }
 
-async function push2exLimitDown(date) {
-  const targetDate = date || today();
-  const data = await fetchJson(`https://push2ex.eastmoney.com/getTopicDTPool?ut=${UT}&dpt=${DPT}&Pageindex=0&pagesize=200&sort=fbt:asc&date=${targetDate}&_=${Date.now()}`, H);
-  const pool = data?.data?.pool || [];
-  return pool.map(it => ({
-    code: it.code,
-    name: it.n,
-    price: (it.p || 0) / 1000,
-    changePct: it.zdp || 0,
-    turnover: it.hs || 0,
-    limitDownDays: it.lxdt || it.lb || 0,
-    firstLimitDownTime: it.fbt || null,
-    lastLimitDownTime: it.lbt || null,
-    industry: it.hybk || '',
-    reason: it.reason || '',
-  }));
-}
-
 module.exports = async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS');
@@ -111,7 +73,7 @@ module.exports = async (req, res) => {
       : [xgbBrokenLimit().catch(() => null), push2exBrokenLimit(date).catch(() => null)];
     const [xgb, push] = await Promise.all(tasks);
     return res.status(200).json({
-      success: true,
+      ...coverage(xgb, push, 200),
       type,
       xuangubao: xgb ? { count: xgb.length, data: xgb.slice(0, 100) } : null,
       push2ex: push ? { count: push.length, data: push.slice(0, 100) } : null,
