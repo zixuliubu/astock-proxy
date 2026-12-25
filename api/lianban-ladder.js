@@ -1,4 +1,6 @@
 const https = require('https');
+const { topicPool, coverage } = require('./_topic-pool');
+const { normalizePush2exLimitUp } = require('./limit-up');
 const { reconcileTextRows } = require('./_stock-utils');
 
 function fetchJson(url, headers = {}) {
@@ -34,7 +36,7 @@ function normalizeCode(code) {
 function buildLadder(items) {
   const clean = (items || [])
     .filter(it => it && it.code && !it.isST)
-    .map(it => ({ ...it, continuousBoards: Number(it.continuousBoards || 1) || 1 }))
+    .filter(it => Number.isSafeInteger(it.continuousBoards) && it.continuousBoards > 0)
     .sort((a, b) => {
       if (b.continuousBoards !== a.continuousBoards) return b.continuousBoards - a.continuousBoards;
       return String(a.firstLimitUpTime || '').localeCompare(String(b.firstLimitUpTime || ''));
@@ -65,13 +67,13 @@ function buildLadder(items) {
 
 async function xgbLimitUp() {
   const data = await fetchJson('https://flash-api.xuangubao.cn/api/pool/detail?pool_name=limit_up', XGB_H);
-  if (data?.code !== 20000) return null;
+  if (data?.code !== 20000 || !Array.isArray(data.data)) return null;
   return (data.data || []).map(it => ({
     source: 'xuangubao',
     code: normalizeCode(it.symbol),
     symbol: it.symbol,
     name: it.stock_chi_name,
-    continuousBoards: it.limit_up_days || 1,
+    continuousBoards: Number(it.limit_up_days) || null,
     firstLimitUpTime: isoTime(it.first_limit_up),
     lastLimitUpTime: isoTime(it.last_limit_up),
     industry: it.surge_reason?.related_plates?.[0]?.plate_name || '',
@@ -87,21 +89,11 @@ async function push2exLimitUp(date) {
     `https://push2ex.eastmoney.com/getTopicZTPool?ut=${UT}&dpt=${DPT}&Pageindex=0&pagesize=300&sort=fbt:asc&date=${targetDate}&_=${Date.now()}`,
     H
   );
-  const pool = data?.data?.pool || [];
+  const pool = topicPool(data, 300);
   return pool.map(it => ({
-    source: 'push2ex',
-    code: normalizeCode(it.code),
+    ...normalizePush2exLimitUp(it),
     symbol: it.code,
-    name: it.n,
-    price: (it.p || 0) / 1000,
-    changePct: it.zdp || 0,
-    turnover: it.hs || 0,
-    continuousBoards: it.lb || 1,
-    firstLimitUpTime: it.fbt || null,
-    lastLimitUpTime: it.lbt || null,
-    industry: it.hybk || '',
-    reason: it.reason || '',
-    isST: it.n?.includes('ST') || false,
+    isST: /ST/i.test(it.name || it.n || ''),
   }));
 }
 
@@ -132,11 +124,17 @@ module.exports = async (req, res) => {
     const primary = reconciledXgb || push || [];
     const merged = mergeByCode(primary, push || []);
     const ladder = buildLadder(merged);
+    const health = coverage(xgb, push, 300);
+    const eligible = merged.filter(row => !row.isST);
+    if (eligible.length > ladder.total) {
+      health.success = ladder.total > 0;
+      health.status = health.success ? 'PARTIAL' : 'DATA_INSUFFICIENT';
+    }
 
     return res.status(200).json({
-      success: true,
+      ...health,
       sourcePriority: reconciledXgb ? ['xuangubao', 'push2ex'] : ['push2ex'],
-      ladder,
+      ladder: health.success ? ladder : null,
       raw: {
         xuangubao: reconciledXgb ? { count: reconciledXgb.length, data: reconciledXgb.slice(0, 100) } : null,
         push2ex: push ? { count: push.length, data: push.slice(0, 100) } : null,

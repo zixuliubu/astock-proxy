@@ -21,10 +21,14 @@ async function xgbSentiment() {
     'https://flash-api.xuangubao.cn/api/market_indicator/line?fields=rise_count,fall_count,limit_up_count,limit_down_count,limit_up_broken_count,limit_up_broken_ratio',
     { 'User-Agent': 'Mozilla/5.0', 'Origin': 'https://xuangubao.cn', 'Referer': 'https://xuangubao.cn/' }
   );
-  const items = data?.data || [];
-  if (!items.length) return null;
+  const items = data?.data;
+  if (data?.code !== 20000 || !Array.isArray(items) || !items.length) return null;
   const d = items[items.length - 1];
-  const up = d.limit_up_count || 0;
+  if (!d || ![d.limit_up_count, d.limit_down_count, d.limit_up_broken_count].every(
+    value => Number.isSafeInteger(value) && value >= 0
+  ) || !Number.isFinite(d.limit_up_broken_ratio) ||
+      d.limit_up_broken_ratio < 0 || d.limit_up_broken_ratio > 1) return null;
+  const up = d.limit_up_count;
   const broken = d.limit_up_broken_ratio || 0;
   const down = d.limit_down_count || 0;
   let label = '🌫️ 平淡行情';
@@ -46,12 +50,12 @@ async function xgbBoardDist() {
     'https://flash-api.xuangubao.cn/api/pool/detail?pool_name=limit_up',
     { 'User-Agent': 'Mozilla/5.0', 'Origin': 'https://xuangubao.cn', 'Referer': 'https://xuangubao.cn/' }
   );
-  if (data?.code !== 20000) return null;
+  if (data?.code !== 20000 || !Array.isArray(data.data)) return null;
   const dist = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0, '10+': 0 };
   const items = (data.data || []).filter(it => !it.stock_chi_name?.includes('ST'));
   for (const it of items) {
-    const days = it.limit_up_days || 0;
-    if (days === 0) continue;
+    const days = it.limit_up_days;
+    if (!Number.isSafeInteger(days) || days < 1) return null;
     if (days >= 10) dist['10+']++;
     else dist[days]++;
   }
@@ -69,7 +73,8 @@ module.exports = async (req, res) => {
       xgbBoardDist().catch(() => null),
     ]);
     return res.status(200).json({
-      success: true,
+      success: Boolean(sentiment || dist),
+      status: sentiment && dist ? 'OK' : sentiment || dist ? 'PARTIAL' : 'DATA_INSUFFICIENT',
       sentiment,
       boardDistribution: dist,
       updateTime: new Date().toISOString(),
